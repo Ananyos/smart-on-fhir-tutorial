@@ -1,101 +1,143 @@
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta http-equiv='X-UA-Compatible' content='IE=edge' />
-    <meta http-equiv='Content-Type' content='text/html; charset=utf-8' />
-    <title>Example-SMART-App</title>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ananyos SMART App</title>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 960px; margin: 40px auto; padding: 20px; }
+    table { border-collapse: collapse; width: 100%; margin-bottom: 24px; }
+    th, td { border: 1px solid #ddd; padding: 10px; text-align: left; }
+    th { background: #eef5fb; }
+    #status { white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h1>Ananyos SMART on FHIR App</h1>
+  <p id="status">Completing authorization…</p>
 
-    <link rel='stylesheet' type='text/css' href='./src/css/example-smart-app.css'>
-    <!--
-      Temporarily disable cerner-smart-embeddable-lib
-      <link rel='stylesheet' type='text/css' href='./lib/css/cerner-smart-embeddable-lib-1.0.0.min.css'>
-    -->
-  </head>
-  <body>
-    <div id='errors'>
-    </div>
-    <div id="loading" class="spinner">
-      <div class="bounce1"></div>
-      <div class="bounce2"></div>
-      <div class="bounce3"></div>
-    </div>
-    <div id='holder' >
-      <h2>Example-SMART-App</h2>
+  <h2>Patient</h2>
+  <table>
+    <tbody id="patient"></tbody>
+  </table>
 
-      <h2>Patient Resource</h2>
-      <table>
-        <tr>
-          <th>First Name:</th>
-          <td id='fname'></td>
-        </tr>
-        <tr>
-          <th>Last Name:</th>
-          <td id='lname'></td>
-        </tr>
-        <tr>
-          <th>Gender:</th>
-          <td id='gender'></td>
-        </tr>
-        <tr>
-          <th>Date of Birth:</th>
-          <td id='birthdate'></td>
-        </tr>
-      </table>
-      <h2>Observation Resource</h2>
-      <table>
-        <tr>
-          <th>Height:</th>
-          <td id='height'></td>
-        </tr>
-        <tr>
-          <th>Systolic Blood Pressure:</th>
-          <td id='systolicbp'></td>
+  <h2>Observations</h2>
+  <table>
+    <thead>
+      <tr><th>Observation</th><th>Value</th><th>Date</th></tr>
+    </thead>
+    <tbody id="observations"></tbody>
+  </table>
 
-        </tr>
-        <tr>
-          <th>Diastolic Blood Pressure:</th>
-          <td id='diastolicbp'></td>
-        </tr>
-        <tr>
-          <th>LDL:</th>
-          <td id='ldl'></td>
-        </tr>
-        <tr>
-          <th>HDL:</th>
-          <td id='hdl'></td>
-        </tr>
-      </table>
-    </div>
-    <!-- Required JS files to enable this page to embed within an MPage -->
-    <!--
-      Temporarily disable cerner-smart-embeddable-lib
-      <script src='https://cdnjs.cloudflare.com/ajax/libs/babel-polyfill/6.26.0/polyfill.min.js'></script>
-      <script src='./lib/js/cerner-smart-embeddable-lib-1.0.0.min.js'></script>
-    -->
+  <script src="https://cdn.jsdelivr.net/npm/fhirclient@3.0.0/bundle/fhir-client.js"></script>
+  <script>
+    const status = document.getElementById("status");
 
-    <!-- Application-level javascript-->
-    <script src='./src/js/example-smart-app.js'></script>
+    function addRow(tableId, values) {
+      const row = document.createElement("tr");
+      for (const value of values) {
+        const cell = document.createElement("td");
+        cell.textContent = value ?? "Not available";
+        row.appendChild(cell);
+      }
+      document.getElementById(tableId).appendChild(row);
+    }
 
-    <!-- FHIR Client JS Library -->
-    <script src='./lib/js/fhir-client-v0.1.12.js'></script>
+    function label(concept) {
+      return concept?.text ||
+        concept?.coding?.[0]?.display ||
+        concept?.coding?.[0]?.code ||
+        "Unnamed observation";
+    }
 
-    <!-- Prevent session bleed caused by single threaded embedded browser and sessionStorage API -->
-    <!-- https://github.com/cerner/fhir-client-cerner-additions -->
-    <script src='./lib/js/fhir-client-cerner-additions-1.0.0.js'></script>
-    <script src="https://ajax.googleapis.com/ajax/libs/jquery/1.12.4/jquery.min.js"></script>
-    <script>
-      extractData().then(
-        //Display Patient Demographics and Observations if extractData was success
-        function(p) {
-          drawVisualization(p);
-        },
+    function result(item) {
+      const quantity = item.valueQuantity;
+      if (quantity?.value != null) {
+        return [
+          quantity.comparator,
+          quantity.value,
+          quantity.unit || quantity.code
+        ].filter(value => value != null && value !== "").join(" ");
+      }
+      if (item.valueCodeableConcept) {
+        return label(item.valueCodeableConcept);
+      }
+      return item.valueString ??
+        item.valueBoolean ??
+        item.valueInteger ??
+        "No value reported";
+    }
 
-        //Display 'Failed to call FHIR Service' if extractData failed
-        function() {
-          $('#loading').hide();
-          $('#errors').html('<p> Failed to call FHIR Service </p>');
-        }
+    async function main() {
+      const client = await FHIR.oauth2.ready();
+
+      if (!client.patient.id) {
+        throw new Error(
+          "No patient selected. Relaunch from Code Console with a patient."
+        );
+      }
+
+      status.textContent = "Loading patient…";
+      const patient = await client.patient.read();
+      const name = patient.name?.find(name => name.use === "official") ||
+        patient.name?.[0];
+
+      addRow("patient", [
+        "Name",
+        name?.text ||
+          [...(name?.given || []), name?.family].filter(Boolean).join(" ") ||
+          "Not available"
+      ]);
+      addRow("patient", ["Patient ID", patient.id]);
+      addRow("patient", ["Gender", patient.gender]);
+      addRow("patient", ["Date of birth", patient.birthDate]);
+
+      status.textContent = "Patient loaded. Loading observations…";
+
+      const codes = [
+        "8302-2", "85354-9", "55284-4",
+        "8480-6", "8462-4", "2085-9", "2089-1"
+      ];
+      const query = new URLSearchParams({
+        patient: client.patient.id,
+        code: codes.map(code => "http://loinc.org|" + code).join(",")
+      });
+
+      const resources = await client.request(
+        "Observation?" + query,
+        { pageLimit: 0, flat: true }
       );
-    </script>
-  </body>
+      const observations = resources.filter(
+        item => item.resourceType === "Observation"
+      );
+
+      for (const observation of observations) {
+        const date = observation.effectiveDateTime ||
+          observation.effectivePeriod?.start ||
+          observation.issued ||
+          "Not available";
+
+        if (observation.component?.length) {
+          for (const component of observation.component) {
+            addRow("observations", [
+              label(component.code), result(component), date
+            ]);
+          }
+        } else {
+          addRow("observations", [
+            label(observation.code), result(observation), date
+          ]);
+        }
+      }
+
+      status.textContent = observations.length
+        ? "Patient and observation data loaded successfully."
+        : "Patient loaded. No matching height, blood pressure, HDL or LDL observations were returned.";
+    }
+
+    main().catch(error => {
+      status.textContent = "Error: " + error.message;
+    });
+  </script>
+</body>
 </html>
